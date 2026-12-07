@@ -81,7 +81,7 @@ async def _profile_request_scope(profile: Optional[str] = Query(None)):
 
 router = APIRouter(dependencies=[Depends(_profile_request_scope)])
 
-PLUGIN_VERSION = "0.6.5"
+PLUGIN_VERSION = "0.6.6"
 ENTRY_DELIMITER = "\n§\n"
 DEFAULT_MEMORY_LIMIT = 2200
 DEFAULT_USER_LIMIT = 1375
@@ -313,6 +313,21 @@ def _dig(data: Dict[str, Any], *keys: str, default: Any = None) -> Any:
             return default
         cur = cur[key]
     return cur
+
+
+def _active_memory_provider(config: Dict[str, Any]) -> str:
+    """``memory.provider`` as the pane needs it: a slug, or ``""`` for built-in only.
+
+    Hermes maps its legacy built-in aliases (``''``, ``builtin``, ``default``, ``none``,
+    ``off``) to no external provider; the pane must be able to tell "no provider" from
+    "a provider this build has no bespoke view for", so the raw config value is never
+    passed through unchanged (#145175 parity with ``_normalize_memory_provider_name``).
+    """
+    value = _dig(config, "memory", "provider", default="")
+    if not isinstance(value, str):
+        return ""
+    slug = value.strip().lower()
+    return "" if slug in {"", "builtin", "default", "none", "off", "false"} else slug
 
 
 def _memory_limits(config: Dict[str, Any]) -> Dict[str, int]:
@@ -3199,11 +3214,7 @@ async def snapshot(
     search: Optional[str] = Query(None),
 ) -> Dict[str, Any]:
     config = _read_yaml(_hermes_home() / "config.yaml")
-    return {
-        "plugin": "hermes-memory-ui",
-        "version": PLUGIN_VERSION,
-        "mode": "read-only",
-        "builtin": _builtin_payload(config),
+    providers = {
         "holographic": _holographic_payload(
             config,
             limit=limit,
@@ -3217,5 +3228,23 @@ async def snapshot(
         "byterover": _byterover_payload(config, limit=limit, search=search or None),
         "hindsight": _hindsight_payload(config, mode="status"),
         "cortexiq": _cortexiq_payload(config, limit=limit),
+    }
+    active = _active_memory_provider(config)
+    return {
+        "plugin": "hermes-memory-ui",
+        "version": PLUGIN_VERSION,
+        "mode": "read-only",
+        # The pane renders whatever reports provider_configured, keyed by ``id``, so a
+        # provider this file has never heard of still shows up instead of the pane
+        # claiming none is configured. ``provider`` is the normalized active slug.
+        "provider": active,
+        "active_provider": active,
+        "providers": sorted(
+            name
+            for name, payload in providers.items()
+            if isinstance(payload, dict) and payload.get("provider_configured") is True
+        ),
+        "builtin": _builtin_payload(config),
+        **providers,
         "generated_at": time.time(),
     }

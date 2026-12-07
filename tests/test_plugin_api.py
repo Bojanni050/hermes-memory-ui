@@ -1,3 +1,4 @@
+import asyncio
 import importlib.util
 import json
 import sqlite3
@@ -1855,6 +1856,48 @@ def test_cortexiq_payload_skips_remote_calls_when_provider_not_active(monkeypatc
 
     assert payload["provider_configured"] is False
     assert payload["entry_count"] == 0
+
+
+def test_active_memory_provider_normalizes_builtin_aliases(monkeypatch, tmp_path):
+    """`memory.provider` may hold a legacy built-in alias; only real slugs are providers."""
+    module = load_plugin_api(monkeypatch, tmp_path)
+    for raw in ("", "builtin", "default", "none", "off", "false", "  ", None, 0):
+        assert module._active_memory_provider({"memory": {"provider": raw}}) == ""
+    for raw, slug in (("cortexiq", "cortexiq"), ("  CortexIQ  ", "cortexiq"), ("holographic", "holographic")):
+        assert module._active_memory_provider({"memory": {"provider": raw}}) == slug
+    assert module._active_memory_provider({}) == ""
+
+
+def test_snapshot_envelope_reports_active_provider_for_the_pane(monkeypatch, tmp_path):
+    """The pane decides "configured providers" from the snapshot, so the active slug and
+    the configured list must be explicit — an empty list there reads as "none configured"."""
+    (tmp_path / "config.yaml").write_text("memory:\n  provider: cortexiq\n", encoding="utf-8")
+    monkeypatch.setenv("CORTEXIQ_API_TOKEN", "secret-token")
+    module = load_plugin_api(monkeypatch, tmp_path)
+    monkeypatch.setattr(module, "_cortexiq_request", lambda *a, **k: {"ok": False, "error": "offline", "data": None})
+
+    snapshot = asyncio.run(module.snapshot(limit=5))
+
+    assert snapshot["active_provider"] == "cortexiq"
+    assert snapshot["provider"] == "cortexiq"
+    assert snapshot["providers"] == ["cortexiq"]
+    assert snapshot["cortexiq"]["provider_configured"] is True
+    assert "secret-token" not in json.dumps(snapshot)
+
+
+def test_snapshot_envelope_without_provider_lists_none(monkeypatch, tmp_path):
+    (tmp_path / "config.yaml").write_text("memory:\n  provider: builtin\n", encoding="utf-8")
+    module = load_plugin_api(monkeypatch, tmp_path)
+
+    snapshot = asyncio.run(module.snapshot(limit=5))
+
+    assert snapshot["active_provider"] == ""
+    assert snapshot["providers"] == []
+    assert all(
+        payload["provider_configured"] is False
+        for key, payload in snapshot.items()
+        if key in ("holographic", "mem0", "honcho", "mnemosyne", "hindsight", "byterover", "cortexiq")
+    )
 
 
 def test_cortexiq_payload_fetches_stats_and_namespaces_when_active(monkeypatch, tmp_path):

@@ -176,6 +176,25 @@ const visibleProviders = visibleProviderKeys({
   byterover: { provider_configured: false },
   cortexiq: { provider_configured: true }
 })
+// The snapshot envelope must never be mistaken for a provider, and a provider this
+// build has no bespoke card for must still be reported (never "none configured").
+const visibleProvidersFromEnvelope = visibleProviderKeys({
+  plugin: 'hermes-memory-ui',
+  version: '0.6.6',
+  mode: 'read-only',
+  provider: 'cortexiq',
+  active_provider: 'cortexiq',
+  providers: ['cortexiq'],
+  builtin: { total_entries: 12 },
+  generated_at: 1,
+  cortexiq: { provider_configured: true }
+})
+const visibleProvidersUnknown = visibleProviderKeys({
+  cortexiq: { provider_configured: true },
+  zeta: { provider_configured: true },
+  mem0: { provider_configured: false }
+})
+const visibleProvidersNone = visibleProviderKeys({ cortexiq: { provider_configured: false } })
 const normalizedFilters = normalizeSnapshotFilters({
   category: '  project  ',
   limit: 9999,
@@ -235,5 +254,8 @@ process.stdout.write(JSON.stringify({
   route: route.data.path,
   sidebar: { path: sidebar.data.path, label: sidebar.data.label },
   translatedKeys,
-  visibleProviders
+  visibleProviders,
+  visibleProvidersFromEnvelope,
+  visibleProvidersNone,
+  visibleProvidersUnknown
 }))

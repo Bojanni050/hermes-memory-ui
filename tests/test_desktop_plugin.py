@@ -113,6 +113,11 @@ def test_desktop_plugin_registers_native_surfaces_and_scoped_api_calls():
         "hindsight",
         "cortexiq",
     ]
+    # The envelope's own keys (plugin/version/mode/provider/providers/builtin/…) are not
+    # providers; a provider without a bespoke card is still reported, never "none".
+    assert result["visibleProvidersFromEnvelope"] == ["cortexiq"]
+    assert result["visibleProvidersUnknown"] == ["cortexiq", "zeta"]
+    assert result["visibleProvidersNone"] == []
 
     paths = result["restPaths"]
     assert len(paths) == 12
@@ -185,10 +190,10 @@ def test_desktop_release_version_and_documentation_are_consistent():
     plugin_api = (ROOT / "dashboard" / "plugin_api.py").read_text(encoding="utf-8")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
-    assert re.search(r"^version:\s*0\.6\.5\s*$", plugin_yaml, re.MULTILINE)
-    assert manifest["version"] == "0.6.5"
-    assert 'PLUGIN_VERSION = "0.6.5"' in plugin_api
-    assert "const VERSION = '0.6.5'" in source
+    assert re.search(r"^version:\s*0\.6\.6\s*$", plugin_yaml, re.MULTILINE)
+    assert manifest["version"] == "0.6.6"
+    assert 'PLUGIN_VERSION = "0.6.6"' in plugin_api
+    assert "const VERSION = '0.6.6'" in source
     assert "Hermes Desktop" in readme
     assert "$HERMES_HOME/desktop-plugins/hermes-memory-ui/plugin.js" in readme
     assert "Settings" in readme and "Plugins" in readme

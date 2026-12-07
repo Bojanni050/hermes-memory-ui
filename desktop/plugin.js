@@ -24,11 +24,25 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 
-const VERSION = '0.6.5'
+const VERSION = '0.6.6'
 const PLUGIN_ID = 'hermes-memory-ui'
 const PLUGIN_NAME = 'Hermes Memory UI'
 const PLUGIN_ROUTE = '/memory'
+// Providers this build has a bespoke card for. The list the pane actually renders is
+// what the snapshot reports (`provider_configured`), so a provider added to the backend
+// later shows up as a GenericProvider card instead of the pane claiming none exists.
 const PROVIDER_KEYS = ['holographic', 'mem0', 'honcho', 'mnemosyne', 'hindsight', 'byterover', 'cortexiq']
+// Keys of the snapshot envelope itself — never a provider payload.
+const SNAPSHOT_META_KEYS = new Set([
+  'plugin',
+  'version',
+  'mode',
+  'provider',
+  'active_provider',
+  'providers',
+  'builtin',
+  'generated_at'
+])
 const MUTED = { color: 'var(--ui-text-secondary)' }
 const BORDER = { borderColor: 'var(--ui-stroke-secondary)' }
 export const QUERY_CONTROL_CONFIG = {
@@ -119,7 +133,10 @@ const bundles = {
     reflect: 'Reflect',
     prefetch: 'Preview prefetch',
     byteRover: 'Ask ByteRover',
-    noProviders: 'No optional memory provider is configured.',
+    noProviders: 'No external memory provider is configured — built-in memory (MEMORY.md / USER.md) is active.',
+    noProvidersHint: 'Pick a provider in Settings › Memory & Context to add one.',
+    providerUnreadable: provider => `${provider} is the configured memory provider, but its state could not be read.`,
+    providerUnreadableHint: 'Check that the provider service is running and its token is set, then refresh.',
     operationFailed: 'The requested read-only operation failed.',
     operationEmpty: 'Run an operation to see its result.',
     readOnly: 'Read-only',
@@ -216,7 +233,10 @@ const bundles = {
     reflect: '总结记忆',
     prefetch: '预览上下文',
     byteRover: '询问 ByteRover',
-    noProviders: '没有配置可选的记忆提供方。',
+    noProviders: '未配置外部记忆提供方 — 内置记忆（MEMORY.md / USER.md）已启用。',
+    noProvidersHint: '可在 设置 › 记忆与上下文 中选择提供方。',
+    providerUnreadable: provider => `已配置的记忆提供方是 ${provider}，但无法读取其状态。`,
+    providerUnreadableHint: '请确认该服务正在运行且令牌已设置，然后刷新。',
     operationFailed: '请求的只读操作失败了。',
     operationEmpty: '执行一个操作来查看结果。',
     readOnly: '只读',
@@ -313,7 +333,10 @@ const bundles = {
     reflect: 'Podsumuj pamięć',
     prefetch: 'Podgląd kontekstu',
     byteRover: 'Zapytaj ByteRover',
-    noProviders: 'Nie skonfigurowano opcjonalnego dostawcy pamięci.',
+    noProviders: 'Nie skonfigurowano zewnętrznego dostawcy pamięci — aktywna jest pamięć wbudowana (MEMORY.md / USER.md).',
+    noProvidersHint: 'Wybierz dostawcę w Ustawienia › Pamięć i kontekst.',
+    providerUnreadable: provider => `Skonfigurowanym dostawcą pamięci jest ${provider}, ale nie udało się odczytać jego stanu.`,
+    providerUnreadableHint: 'Sprawdź, czy usługa działa i token jest ustawiony, a następnie odśwież.',
     operationFailed: 'Żądana operacja tylko do odczytu nie powiodła się.',
     operationEmpty: 'Uruchom operację, aby zobaczyć wynik.',
     readOnly: 'Tylko do odczytu',
@@ -483,8 +506,22 @@ export function createMemoryApi(ctx) {
   }
 }
 
+/** Provider keys the snapshot says are configured: known ones first (that slice keeps
+ *  `visibleProviderKeys`' documented order for a stable UI), then any provider the
+ *  backend reports that this build has no bespoke card for. Falls back to the known
+ *  list when an older backend sends no `provider_configured` flags at all. */
 export function visibleProviderKeys(snapshot) {
-  return PROVIDER_KEYS.filter(key => snapshot?.[key]?.provider_configured === true)
+  const fromSnapshot = Object.entries(snapshot || {})
+    .filter(([key, value]) => !SNAPSHOT_META_KEYS.has(key) && value && typeof value === 'object' && !Array.isArray(value))
+    .filter(([, value]) => value.provider_configured === true)
+    .map(([key]) => key)
+  if (!fromSnapshot.length) {
+    return PROVIDER_KEYS.filter(key => snapshot?.[key]?.provider_configured === true)
+  }
+  const unknown = fromSnapshot
+    .filter(key => !PROVIDER_KEYS.includes(key))
+    .sort()
+  return [...PROVIDER_KEYS.filter(key => fromSnapshot.includes(key)), ...unknown]
 }
 
 function messageFor(error) {
@@ -1935,6 +1972,9 @@ function MemoryPage({ ctx }) {
   })
   const updateFilter = (key, value) => setFilters(current => ({ ...current, [key]: value }))
   const providers = visibleProviderKeys(snapshot.data)
+  // Built-in only is a real state, not an error: say so instead of leaving the list
+  // blank, and name the provider this build has no card for rather than hiding it.
+  const activeProvider = snapshot.data?.active_provider ?? snapshot.data?.provider ?? ''
   const refresh = () => {
     const normalized = normalizeSnapshotFilters(filters)
     const changed = Object.keys(normalized).some(key => normalized[key] !== appliedFilters[key])
@@ -2000,7 +2040,10 @@ function MemoryPage({ ctx }) {
                     t
                   }, provider))
                 })
-                : jsx(EmptyState, { title: t('noProviders') })
+                : jsx(EmptyState, {
+                  title: activeProvider ? t('providerUnreadable', providerName(activeProvider)) : t('noProviders'),
+                  description: activeProvider ? t('providerUnreadableHint') : t('noProvidersHint')
+                })
             ]
           }) : null,
           jsx(Separator, {}),
